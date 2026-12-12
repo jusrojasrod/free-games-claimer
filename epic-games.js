@@ -280,8 +280,41 @@ try {
       }).catch(_ => { });
 
       // it then creates an iframe for the purchase
-      await page.waitForSelector('iframe[src*="/checkout"]'); // TODO needed?
-      const iframe = page.frameLocator('iframe[src*="/checkout"]');
+      // 12/2026: if the store only has a cached login, Get redirects to /id/login/switch-account ("Welcome back") -> pick the remembered account and click Get again
+      const checkoutSel = 'iframe[src*="/checkout"], #webPurchaseContainer iframe';
+      // 12/2026: some games (e.g. mobile) are added directly without checkout -> button switches to 'In Library'
+      const waitAfterGet = () => Promise.any([
+        page.waitForSelector(checkoutSel).then(_ => 'checkout'),
+        page.waitForURL(/epicgames\.com\/id\/login/).then(_ => 'login'),
+        page.locator('button[class*="sidebarBuyButton"]:has-text("In Library")').waitFor({ state: 'attached' }).then(_ => 'library'),
+      ]);
+      let afterGet = await waitAfterGet();
+      if (afterGet == 'login' && page.url().includes('/id/login/switch-account')) {
+        console.log('  Epic asks to confirm the account ("Welcome back"), selecting the remembered account');
+        await page.locator('[id^="account-"]').first().click();
+        await page.waitForURL(/store\.epicgames\.com/, { timeout: cfg.login_timeout });
+        if (!page.url().includes(game_id)) await page.goto(url);
+        await page.waitForTimeout(3000);
+        if (!await page.locator(checkoutSel).count()) {
+          await page.click('button:has-text("Continue"):not([disabled])', { timeout: 5000 }).catch(_ => { }); // age gate, cookie should be set by now
+          if (!/in library/i.test(await purchaseBtn.innerText())) await purchaseBtn.click({ delay: 11 });
+        }
+        afterGet = await waitAfterGet();
+      }
+      if (afterGet == 'login') {
+        console.error('  Session expired: Epic asks to sign in again before claiming. Run `SHOW=1 node epic-games` and log in.');
+        throw new Error('epic-games session expired (redirected to /id/login on Get)');
+      }
+      if (afterGet == 'library') {
+        console.log('  Added to library directly (no checkout). Claimed successfully!');
+        game.status = notify_game.status = 'claimed';
+        game.time = datetime();
+        const p = screenshot(`${game_id}.png`);
+        if (!existsSync(p)) await page.screenshot({ path: p, fullPage: false });
+        if (cfg.time) console.timeEnd('claim game');
+        continue;
+      }
+      const iframe = page.frameLocator(checkoutSel).first();
       // skip game if unavailable in region, https://github.com/vogler/free-games-claimer/issues/46 TODO check games for account's region
       if (await iframe.locator(':has-text("unavailable in your region")').count() > 0) {
         console.error('  This product is unavailable in your region!');
