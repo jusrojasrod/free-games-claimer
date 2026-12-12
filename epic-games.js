@@ -204,7 +204,12 @@ try {
     // click Continue if 'This game contains mature content recommended only for ages 18+'
     if (await page.locator('button:has-text("Continue")').count() > 0) {
       console.log('  This game contains mature content recommended only for ages 18+');
-      if (await page.locator('[data-testid="AgeSelect"]').count()) {
+      if (await page.locator('[role="combobox"][aria-label="Month"]').count()) { // new age gate (10/2026, from PR #598): MM/DD/YYYY comboboxes; the HasAcceptedAgeGates cookie is no longer enough
+        for (const [label, value] of [['Month', '01'], ['Day', '01'], ['Year', '1987']]) {
+          await page.locator(`[role="combobox"][aria-label="${label}"]`).click();
+          await page.getByRole('option', { name: value, exact: true }).click();
+        }
+      } else if (await page.locator('[data-testid="AgeSelect"]').count()) {
         console.error('  Got "To continue, please provide your date of birth" - This shouldn\'t happen due to cookie set above. Please report to https://github.com/vogler/free-games-claimer/issues/275');
         await page.locator('#month_toggle').click();
         await page.locator('#month_menu li:has-text("01")').click();
@@ -213,7 +218,8 @@ try {
         await page.locator('#year_toggle').click();
         await page.locator('#year_menu li:has-text("1987")').click();
       }
-      await page.click('button:has-text("Continue")', { delay: 111 });
+      await page.click('button:has-text("Continue"):not([disabled])', { delay: 111, timeout: 10000 }).catch(_ => { }); // the gate sometimes closes by itself and the button gets detached
+      await page.locator('[role="combobox"][aria-label="Month"]').waitFor({ state: 'detached', timeout: 15000 }).catch(_ => { });
       await page.waitForTimeout(2000);
     }
 
